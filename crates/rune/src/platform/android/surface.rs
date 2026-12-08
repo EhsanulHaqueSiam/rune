@@ -15,6 +15,8 @@ use crate::compose::{Compositor, Frame};
 use crate::frame::clock::FrameClock;
 #[cfg(target_os = "android")]
 use crate::frame::host_step;
+#[cfg(target_os = "android")]
+use crate::frame::partial::{self, PartialFrames};
 use crate::frame::host_step::Acquire;
 #[cfg(target_os = "android")]
 use crate::platform::embed::{EmbedFrame, android_gpu_and_surface, create_android_surface};
@@ -454,11 +456,12 @@ impl AndroidSurface {
     pub(crate) fn draw_page<S: 'static>(
         &mut self,
         renderer: &mut Renderer,
+        partial: &mut PartialFrames,
         clock: &mut FrameClock,
         compositor: &mut Option<Box<dyn Compositor<S>>>,
         rt: &mut Runtime<S>,
     ) -> EmbedFrame {
-        let mut draw = PageDraw { surface: self, renderer, clock, compositor, rt };
+        let mut draw = PageDraw { surface: self, renderer, partial, clock, compositor, rt };
         embed_frame::run_embed_frame_at(&mut draw, None).into()
     }
 
@@ -529,6 +532,7 @@ impl AndroidSurface {
 struct PageDraw<'a, S: 'static> {
     surface: &'a mut AndroidSurface,
     renderer: &'a mut Renderer,
+    partial: &'a mut PartialFrames,
     clock: &'a mut FrameClock,
     compositor: &'a mut Option<Box<dyn Compositor<S>>>,
     rt: &'a mut Runtime<S>,
@@ -559,6 +563,12 @@ impl<S: 'static> EmbedSurface for PageDraw<'_, S> {
 
     fn render(&mut self, prepared: &mut PreparedPageFrame, dt: f64, update_ms: f64) -> bool {
         let render_target = self.surface.alpha.as_ref().map_or(&prepared.target, |a| &a.view);
+        // Only what changed is redrawn, into the renderer's kept frame (`frame::partial`).
+        if let Some(attached) = &self.surface.surface {
+            let whole = if self.compositor.is_some() { Some("compositor") } else { self.surface.alpha.as_ref().map(|_| "alpha") };
+            let target = partial::Target { size: prepared.size, format: attached.config.format, usage: attached.config.usage, swap: self.surface.generation };
+            self.partial.arm(self.renderer, &self.surface.gpu, self.rt.core(), target, whole);
+        }
         let comp_animating = if let Some(comp) = self.compositor {
             self.rt.core_mut().frame.take_compositor_redraw();
             let mut f = Frame {
@@ -588,6 +598,7 @@ impl<S: 'static> EmbedSurface for PageDraw<'_, S> {
             );
             false
         };
+        PartialFrames::finish(self.renderer);
         if let Some(alpha) = &self.surface.alpha {
             alpha.draw(&mut prepared.encoder, &prepared.target);
         }

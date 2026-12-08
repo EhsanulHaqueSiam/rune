@@ -585,7 +585,7 @@ impl<S: 'static> AndroidPage for TypedPage<S> {
         let _ = self.clipboard.receive_core(rt.core_mut());
         let renderer = self.renderer.as_mut().expect("renderer initialized above");
         let outcome = rt.with_runtime_mut(|rt| {
-            surface.draw_page(renderer, clock, &mut self.compositor, rt)
+            surface.draw_page(renderer, &mut self.partial, clock, &mut self.compositor, rt)
         });
         self.clipboard.flush_core(rt.core_mut());
         if outcome.drew {

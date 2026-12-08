@@ -14,6 +14,7 @@
 //! instance still goes through the pass, each scissor kept inside the rectangle
 //! (`ActivePass::borrowed_within`), so what lands there is exactly what a whole frame draws there.
 
+mod blur;
 mod cull;
 mod restore;
 use cull::{Cull, CullScratch, Runs, cycle_cull, rect_to_u32};
@@ -202,6 +203,8 @@ pub(super) struct DamageState {
     #[cfg(not(target_arch = "wasm32"))]
     loop_units: PaintCache<Result<std::sync::Arc<Units>, &'static str>>,
     layers_reached: bool,
+    /// Leading instances the armed frame shares with the kept frame (`blur::backdrop_blurs_kept`).
+    same: usize,
     use_copy: bool,
     clear: [f32; 4],
     drawn: Option<Drawn>,
@@ -364,7 +367,7 @@ impl Renderer {
         d.armed.extend(rects.iter().take(MAX_RECTS).copied());
         let old_runs = d.runs.take();
         d.scratch.stash_runs(old_runs);
-        (d.layers_reached, d.use_copy, d.clear, d.last_restore) = (false, copy_dst, clear, Default::default());
+        (d.layers_reached, d.same, d.use_copy, d.clear, d.last_restore) = (false, 0, copy_dst, clear, Default::default());
         d.drawn = Some(Err("drawn by the compositor"));
         #[cfg(not(target_arch = "wasm32"))]
         d.present_baseline.begin_frame();
@@ -413,6 +416,8 @@ impl Renderer {
         } else {
             self.arm_damage_target(device, queue, rects, target);
         }
+        let same = self.held_prefix(instances);
+        lock(&self.damage).same = same;
     }
 
     fn cached_by_paint<T: Clone>(
@@ -537,7 +542,7 @@ impl Renderer {
         #[cfg(not(target_arch = "wasm32"))]
         d.present_baseline.finish_frame(
             drawn.is_ok(),
-            drawn == Err("effect") && slots != Slots::Off && self.in_place_besides_effects().is_ok(),
+            drawn == Err("effect") && slots != Slots::Off && self.in_place_besides_effects(false).is_ok(),
         );
         #[cfg(target_arch = "wasm32")]
         let _ = slots;
@@ -565,8 +570,10 @@ impl Renderer {
         lock(&self.damage).slots != Slots::Off
     }
 
-    fn in_place_besides_effects(&self) -> Result<(), &'static str> {
-        if self.has_backdrop_blur() { return Err("backdrop blur"); }
+    /// `blurs_clear`: the backdrop blurs read and paint outside what the frame redraws
+    /// (`backdrop_blurs_clear_of`), so the kept frame already holds them.
+    fn in_place_besides_effects(&self, blurs_clear: bool) -> Result<(), &'static str> {
+        if self.has_backdrop_blur() && !blurs_clear { return Err("backdrop blur"); }
         if self.springs.is_some() { return Err("springs"); }
         if !self.layers.in_place() { return Err("layer"); }
         if self.surfaces.as_ref().is_some_and(|s| !s.draws_nothing()) { return Err("surface"); }
@@ -579,10 +586,9 @@ impl Renderer {
     /// too: their hook paints what it painted in the last frame (`Compositor::partial_frames`),
     /// unless one asks for a backdrop, which needs the whole target up to it.
     pub(crate) fn redraws_in_place(&self, slots: bool) -> Result<(), &'static str> {
-        let backdrop = |i: &Instance| i.kind() == Some(Kind::BackdropBlur) || i.params[0] != 0.0;
-        if !self.effects.is_empty() && !(slots && !self.effects.iter().any(|(_, i)| backdrop(i))) { return Err("effect"); }
-        self.in_place_besides_effects()
+        self.redraws_in_place_within(slots, None)
     }
+
 
     /// Whether a whole-frame GPU fallback (`Err("effect")`) caused solely by `El::effect_backdrop(true)`
     /// slots may still present only `present` dirty rects (`Present1` / `VK_KHR_incremental_present`)
@@ -596,7 +602,7 @@ impl Renderer {
             && d.present_baseline.can_present_partial();
         drop(d);
         ready
-            && self.in_place_besides_effects().is_ok()
+            && self.in_place_besides_effects(false).is_ok()
             && backdrop_effects_fit_present(&self.effects, present, size)
     }
 
@@ -640,7 +646,7 @@ impl Renderer {
         if slots && d.retained.as_ref().is_some_and(|k| (dst.width(), dst.height()) == (k.texture.width(), k.texture.height())) {
             d.present_baseline.mark_hooked();
         }
-        if let Err(why) = self.redraws_in_place(slots && d.slots == Slots::Unchanged) {
+        if let Err(why) = self.redraws_in_place_within(slots && d.slots == Slots::Unchanged, Some((d.armed.as_slice(), d.same))) {
             d.drawn = Some(Err(why));
             return false;
         }
@@ -801,3 +807,7 @@ mod tests;
 #[cfg(test)]
 #[path = "damaged_effect_tests.rs"]
 mod effect_tests;
+
+#[cfg(test)]
+#[path = "damaged_blur_tests.rs"]
+mod blur_tests;

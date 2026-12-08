@@ -142,6 +142,8 @@ impl PageEntry {
             renderer: None,
             #[cfg(target_os = "android")]
             renderer_generation: 0,
+            #[cfg(target_os = "android")]
+            partial: Default::default(),
             focused: false,
             _incoming: incoming,
             ready_notified: false,
@@ -204,6 +206,8 @@ impl PageEntry {
             renderer: None,
             #[cfg(target_os = "android")]
             renderer_generation: 0,
+            #[cfg(target_os = "android")]
+            partial: Default::default(),
             focused: false,
             _incoming: crate::open_url::incoming::Listeners::default(),
             ready_notified: false,
@@ -258,6 +262,9 @@ pub(super) struct TypedPage<S: 'static> {
     pub(super) renderer: Option<Renderer>,
     #[cfg(target_os = "android")]
     pub(super) renderer_generation: u64,
+    /// What `renderer` drew last, so a frame redraws only what changed.
+    #[cfg(target_os = "android")]
+    pub(super) partial: crate::frame::partial::PartialFrames,
     focused: bool,
     _incoming: crate::open_url::incoming::Listeners,
     ready_notified: bool,

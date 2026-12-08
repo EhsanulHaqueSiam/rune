@@ -15,6 +15,7 @@ use crate::compose::Compositor;
 use crate::frame::compositor::{self, CompositorArgs};
 use crate::frame::clock::FrameClock;
 use crate::frame::host_step::{self, Acquire};
+use crate::frame::partial::{self, PartialFrames};
 use crate::platform::embed_frame::{self, EmbedSurface, EmbedSurfaceEvent, EmbedSurfaceHealth, FrameSummary};
 use crate::render::{Gpu, Renderer};
 use crate::runtime::{AppDriver, Env, Runtime, RuntimeCore, Waker};
@@ -138,6 +139,8 @@ struct LayerHostCore {
     gpu: Arc<Gpu>,
     surface: Option<AttachedSurface>,
     renderer: Renderer,
+    /// What `renderer` drew last, so a frame redraws only what changed.
+    partial: PartialFrames,
     clock: FrameClock,
     suspended: bool,
     surface_health: EmbedSurfaceHealth,
@@ -177,6 +180,7 @@ impl LayerHostCore {
             gpu,
             surface: Some(AttachedSurface { surface, config }),
             renderer,
+            partial: PartialFrames::default(),
             clock: FrameClock::new(now),
             suspended: viewport.0 <= 0.0 || viewport.1 <= 0.0,
             surface_health: EmbedSurfaceHealth::default(),
@@ -370,6 +374,14 @@ impl LayerHostCore {
         host_step::prepare_gpu_resources(&mut self.renderer, &self.gpu, rt, size, true);
         let encoder = self.gpu.device.create_command_encoder(&Default::default());
         PreparedEmbedFrame { frame, target, encoder, size, format: target_format }
+    }
+
+    /// Arms the renderer to redraw only what changed (`frame::partial`); a compositor's frame draws whole.
+    fn arm_partial(&mut self, rt: &RuntimeCore, prepared: &PreparedEmbedFrame, compositor: bool) {
+        let Some(attached) = &self.surface else { return };
+        let swap = crate::window::surface_generation(&attached.surface);
+        let target = partial::Target { size: prepared.size, format: attached.config.format, usage: attached.config.usage, swap };
+        self.partial.arm(&mut self.renderer, &self.gpu, rt, target, compositor.then_some("compositor"));
     }
 
     fn draw_default(&mut self, rt: &mut RuntimeCore, prepared: &mut PreparedEmbedFrame) {
@@ -678,7 +690,8 @@ impl<S: 'static> EmbedSurface for LayerHost<S> {
     fn compositor_animating(&self) -> bool { self.compositor.as_ref().is_some_and(|c| c.animating()) || self.rt.core().frame.compositor_redraw_requested() }
 
     fn render(&mut self, prepared: &mut PreparedEmbedFrame, dt: f64, update_ms: f64) -> bool {
-        if self.compositor.is_some() {
+        self.core.arm_partial(self.rt.core(), prepared, self.compositor.is_some());
+        let animating = if self.compositor.is_some() {
             let args = CompositorArgs {
                 device: &self.core.gpu.device,
                 queue: &self.core.gpu.queue,
@@ -694,7 +707,9 @@ impl<S: 'static> EmbedSurface for LayerHost<S> {
         } else {
             self.core.draw_default(self.rt.core_mut(), prepared);
             false
-        }
+        };
+        PartialFrames::finish(&self.core.renderer);
+        animating
     }
 
     fn submit_and_present(&mut self, prepared: PreparedEmbedFrame) -> Instant {

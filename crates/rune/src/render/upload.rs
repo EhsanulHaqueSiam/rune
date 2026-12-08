@@ -726,6 +726,12 @@ impl Renderer {
         self.uploads.batched &= !rebatch;
     }
 
+    /// How many leading `instances` match those the buffer holds: the last frame's, which the
+    /// kept frame was drawn from when it is current (`render::damaged`).
+    pub(super) fn held_prefix(&self, instances: &[Instance]) -> usize {
+        self.uploads.instances.iter().zip(instances).take_while(|(a, b)| same(std::slice::from_ref(*a), std::slice::from_ref(*b))).count()
+    }
+
     /// The instances the buffer holds, when they are paint `paint`'s and `len` of them.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn held_instances(&self, paint: u64, len: usize) -> Option<&[Instance]> {
