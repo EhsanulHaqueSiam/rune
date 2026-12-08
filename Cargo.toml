@@ -33,6 +33,7 @@ members = [
     "themes/opencode",
     "examples/android-gallery",
     "examples/android-hello",
+    "examples/android-glass",
     "examples/hello",
     "examples/hello-floor",
     "examples/ios-hello",

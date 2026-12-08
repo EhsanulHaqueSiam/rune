@@ -169,6 +169,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "android-glass"
+version = "0.0.1"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "android-hello"
 version = "0.0.1"
 dependencies = [
