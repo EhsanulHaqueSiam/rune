@@ -614,6 +614,9 @@ mod native {
         if MainThreadMarker::new().is_none() {
             return Err("rune: iOS apps must call rune::run / App::run on the main thread".into());
         }
+        // The view's layer arrives once UIKit has launched and laid out the scene: build the GPU
+        // and the default renderer meanwhile on a thread.
+        crate::platform::embed::prewarm();
         crate::open_url::incoming::prepare();
         crate::app::remote_notification::prepare();
         *crate::sync::lock_unpoisoned(&PENDING_APP) = Some(MainThreadApp(BoxedApp::new(app)));

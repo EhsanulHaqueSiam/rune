@@ -217,7 +217,10 @@ fn install_initial_specs(specs: Vec<AnyWindowSpec>) {
 
 /// Installs an `App<S>` (and any secondary windows added via `App::window`) into the Android
 /// UI-thread host slot and returns immediately. Called by `App::try_run` on `target_os = "android"`.
+/// The surface arrives only once the activity has laid out, so the GPU and the default renderer
+/// are built meanwhile on a thread (`embed::prewarm`).
 pub(crate) fn run<S: 'static>(app: App<S>) -> Result<(), String> {
+    crate::platform::embed::prewarm();
     install_initial_specs(vec![WindowSpec::from_app("main", app).into()]);
     Ok(())
 }
@@ -227,6 +230,7 @@ pub(crate) fn run<S: 'static>(app: App<S>) -> Result<(), String> {
 pub(crate) fn run_windows(
     factory: Box<dyn FnOnce(&[Display]) -> Vec<AnyWindowSpec>>,
 ) -> Result<(), String> {
+    crate::platform::embed::prewarm();
     let display = Display {
         id: None,
         name: Some("Android".into()),

@@ -1,0 +1,1 @@
+- Android and iOS apps started with `App::run` (or `run_windows` on Android) now start `embed::prewarm()` themselves, so the GPU device and the default renderer are built on a thread while the activity or scene lays out, instead of on the UI thread after the surface arrives. Apps that called `embed::prewarm()` keep working; a second call does nothing.
