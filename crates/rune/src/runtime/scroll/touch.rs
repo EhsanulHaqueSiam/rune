@@ -311,7 +311,10 @@ impl RuntimeCore {
                         let (offset, old_max) = st.axis(horizontal);
                         let old_raw = inv_rubber_band(*offset, old_max);
                         let max = overflow.max(0.0);
-                        if self.reduced_motion || self.settled {
+                        // The finger moves the content past an end under Reduce Motion too, as
+                        // UIScrollView does: it is direct manipulation, and pull to refresh needs
+                        // it. Only the edge return after release skips its spring (`Coast`).
+                        if self.settled {
                             *offset = offset.clamp(0.0, max);
                         }
                         // Bounds can expand or shrink past the elastic edge mid-drag (for

@@ -743,7 +743,8 @@ fn touch_hold_bounds_changes_rebase_partial_grow_shrink_trim_horizontal_and_redu
         assert!((rt_x.scroll.scrolls[&strip].x.offset - (x_before + 2.0)).abs() < 1e-4);
     }
 
-    // 4. Reduced motion clamps offset and rebases origin so pulling back has no dead zone.
+    // 4. Reduced motion: the finger still pulls past the end (direct manipulation), pulling back
+    // follows it with no dead zone, and the release lands on the edge at once, without a spring.
     let mut rt_rm = Runtime::new(800.0f32, box_view, (300.0, 200.0), Env::new(true, 1.0));
     rt_rm.set_system_reduced_motion(true);
     rt_rm.frame(0.0);
@@ -752,8 +753,48 @@ fn touch_hold_bounds_changes_rebase_partial_grow_shrink_trim_horizontal_and_redu
     rt_rm.frame(FRAME);
     rt_rm.touch(1, TouchPhase::Started, 150.0, 130.0, 0.0);
     rt_rm.touch(1, TouchPhase::Moved, 150.0, 100.0, 0.02);
-    rt_rm.frame(0.0);
-    assert_eq!(rt_rm.scroll.scrolls[&rm_list].offset, 600.0);
+    rt_rm.frame(FRAME);
+    let pulled = rt_rm.scroll.scrolls[&rm_list].offset;
+    assert!((pulled - rubber_band(630.0, 600.0)).abs() < 1e-3, "rubber-banded past the end: {pulled}");
     rt_rm.touch(1, TouchPhase::Moved, 150.0, 105.0, 0.04);
-    assert!((rt_rm.scroll.scrolls[&rm_list].offset - 595.0).abs() < 1e-4);
+    rt_rm.frame(FRAME);
+    assert!((rt_rm.scroll.scrolls[&rm_list].offset - rubber_band(625.0, 600.0)).abs() < 1e-3);
+    rt_rm.touch(1, TouchPhase::Ended, 150.0, 105.0, 0.06);
+    rt_rm.frame(FRAME);
+    assert_eq!(rt_rm.scroll.scrolls[&rm_list].offset, 600.0, "no edge spring under reduced motion");
+}
+
+#[test]
+fn reduced_motion_keeps_a_pull_past_the_top_for_pull_to_refresh() {
+    use crate::{ScrollSource, ScrollSpec, TouchPhase, col, el};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let seen: Rc<RefCell<Vec<(f32, ScrollSource)>>> = Rc::default();
+    thread_local! { static SEEN: RefCell<Option<Rc<RefCell<Vec<(f32, ScrollSource)>>>>> = const { RefCell::new(None) }; }
+    SEEN.with(|s| *s.borrow_mut() = Some(seen.clone()));
+    fn view(_: &(), _: &mut Cx<()>) -> El {
+        let log = SEEN.with(|s| s.borrow().clone()).unwrap();
+        col().key("list").size(300.0, 400.0).scroll(ScrollSpec::default())
+            .on_scroll_offset(move |at| log.borrow_mut().push((at.offset[1], at.source)))
+            .child(el().w_full().h(1200.0))
+    }
+    let mut rt = Runtime::new((), view, (300.0, 400.0), Env::new(true, 1.0));
+    rt.set_system_reduced_motion(true);
+    rt.frame(0.0);
+    let list = rt.tree.nodes.iter().find(|n| n.key.as_deref() == Some("list")).unwrap().id;
+
+    // 150 points of finger down from the top: about 64 points of content travel.
+    rt.touch(1, TouchPhase::Started, 150.0, 50.0, 0.0);
+    for i in 1..=15 {
+        rt.touch(1, TouchPhase::Moved, 150.0, 50.0 + 10.0 * i as f32, 0.02 * i as f64);
+        rt.frame(1.0 / 60.0);
+    }
+    let pulled = rt.scroll.scrolls[&list].offset;
+    assert!((pulled - rubber_band(-150.0, 1200.0 - 400.0)).abs() < 1e-3, "pulled past the top: {pulled}");
+    assert!(seen.borrow().iter().any(|&(y, s)| s == ScrollSource::Direct && y < -60.0), "the observer saw the pull");
+    rt.touch(1, TouchPhase::Ended, 150.0, 200.0, 0.32);
+    rt.frame(1.0 / 60.0);
+    assert_eq!(rt.scroll.scrolls[&list].offset, 0.0);
+    assert_eq!(seen.borrow().last().map(|&(y, s)| (y, s)), Some((0.0, ScrollSource::EdgeReturn)), "the release reads as one");
 }

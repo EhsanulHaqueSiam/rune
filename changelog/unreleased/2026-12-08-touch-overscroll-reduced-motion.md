@@ -1,0 +1,1 @@
+- Touch scrolling under Reduce Motion: a finger now pulls a scroll view past its ends with the usual rubber band, as `UIScrollView` does, instead of being clamped at the edge, so pull to refresh (an `El::on_scroll_offset` observer reading a `Direct` offset below zero) works for people with Reduce Motion on. The release still lands on the edge at once, without the edge spring.
